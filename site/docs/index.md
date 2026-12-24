@@ -1,88 +1,26 @@
 # Canton DeFi Primitives
 
-**Open-source DeFi primitives built natively on Canton Network.**
-**The missing execution layer for institutional digital asset trading.**
+DAML contracts for OTC trading, three-party escrow, collateral and settlement on Canton. Take them as a starting point for your own application.
 
-*From OTC to AMM. From Oracle to Settlement. Production-ready. Open-source.*
+The contracts record the state of a deal. They do not hold or move tokens, so your application has to connect each step to a real asset transfer.
 
----
+!!! warning "Not audited"
+    There has been no independent security audit, and the contracts have not been used with real assets. They are written for DAML SDK 2.9.3. Canton Network runs on version 3, which is not backward compatible, so they have to be ported before they can run there.
 
-## What Is This
+## Contracts
 
-Reusable DAML smart contracts (primitives) that any Canton dApp can integrate. This repository contains the core contract layer — OTC trading, escrow, collateral management, and settlement — with a Rust SDK for programmatic access.
+| Contract | What it records | Choices |
+|---|---|---|
+| [OtcOffer](primitives/otc-offer.md) | An offer to buy or sell, open to anyone or addressed to one counterparty | 6 |
+| [Escrow](primitives/escrow.md) | A deposit between a buyer and a seller, with an arbiter for disputes | 10 |
+| [Collateral](primitives/collateral.md) | How much of an owner's collateral is free, how much is locked and until when | 6 |
+| [Settlement](primitives/settlement.md) | A payment on another blockchain and the confirmations it has so far | 8 |
 
-## Key Metrics
+The shared data types are on the [OtcTypes](primitives/otc-types.md) page.
 
-| Metric | Value |
-|--------|-------|
-| DAML Templates | 5 production + 1 test (1,672 LOC) |
-| Contract Choices | 28 total |
-| Invariant Checks | 50+ assertions |
-| Bug Fixes Documented | P0-10 through P0-20 |
-| Test Scenarios | 6 lifecycle tests |
-| SDK | Rust (14 crates planned) |
-| License | GPL v3 |
+## Where to start
 
-## Architecture
+- [How a trade goes through the contracts](getting-started.md)
+- [Build the project and run the tests](quick-start.md)
 
-```
-        CONSUMER APPLICATIONS
-┌────────────────────────────────────┐
-│  Wallets  │  dApps  │  Bots  │ SDK│
-└──────────────────┬─────────────────┘
-                   │
-       ┌───────────┴───────────┐
-       │   REST API + gRPC     │
-       │   15+ endpoints       │
-       └───────────┬───────────┘
-                   │
-       ┌───────────┴───────────┐
-       │   Rust SDK (14 crates)│
-       │   cargo add canton-sdk│
-       └───────────┬───────────┘
-                   │ gRPC
-       ┌───────────┴───────────┐
-       │   DAML Primitives     │ ← This repo
-       │   1,672 LOC           │
-       └───────────┬───────────┘
-                   │
-       ┌───────────┴───────────┐
-       │   Canton Network      │
-       │   Sub-tx privacy      │
-       └───────────────────────┘
-```
-
-## Production Primitives
-
-| Contract | Description | LOC | Choices |
-|----------|-------------|-----|---------|
-| **OtcTypes** | Core data types — Asset, Price, OtcStatus, CollateralInfo | 106 | — |
-| **OtcOffer** | OTC trading — create/accept/cancel/settle with partial fills | 278 | 6 |
-| **Escrow** | Three-party escrow — deposit/release/refund/arbitrate | 358 | 10 |
-| **Collateral** | Collateral management — lock/release/forfeit with invariant proof | 309 | 7 |
-| **Settlement** | Settlement process — multi-confirmation with dispute resolution | 308 | 8 |
-
-## Planned Primitives
-
-- **Matching Engine** — on-chain order book with price-time priority
-- **Liquidity Pools** — constant-product AMM (x·y=k) for DAML
-- **Price Oracle** — multi-source feeds with median aggregation
-- **Atomic Swaps** — two-phase cross-asset swaps with timeout
-- **Multi-Party Settlement** — batch netting across N parties
-- **Compliance Gateway** — pluggable per-jurisdiction checks
-
-## Quick Start
-
-```bash
-cd daml
-daml build
-daml test
-```
-
-## Related
-
-- [Canton DeFi Infrastructure](https://github.com/TheMacroeconomicDao/canton-defi-infrastructure) — Full platform: Rust SDK, REST/gRPC APIs, Next.js frontend
-
----
-
-Built by [Gybernaty](https://github.com/TheMacroeconomicDao) for Canton Network. Licensed under GPL v3.
+The project is developed by [Gybernaty](https://gyber.org) and licensed under GPL v3.

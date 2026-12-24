@@ -1,43 +1,29 @@
 # Collateral
 
-**Module:** `Collateral` | **LOC:** 309 | **Choices:** 7
+`daml/OTC/Collateral.daml`
 
-Collateral management with mathematical invariant proof. Manages deposits, locks, releases, and forfeitures with a strict conservation law.
+Records how much of an owner's collateral is free, how much is locked for a trade and until when.
 
----
-
-## Core Invariant
-
-The contract enforces a conservation law on every state transition:
-
-```
-(currentAmount + lockedAmount) == initialAmount
-```
-
-This guarantees that collateral can never be created or destroyed through contract operations — only transferred between `available` and `locked` states, or explicitly withdrawn/forfeited.
-
-## Templates
-
-### ForfeitedCollateral
-
-Created when collateral is forfeited to a beneficiary.
-
-```haskell
-template ForfeitedCollateral with
-    beneficiary : Party           -- Party receiving forfeited funds
-    asset : Asset                 -- Forfeited asset
-    amount : Decimal              -- Forfeited amount
-    sourceCollateralId : Text     -- Original collateral ID
-    forfeitedAt : Time            -- Forfeiture timestamp
-    reason : Text                 -- Forfeiture reason
-    operator : Party              -- Platform operator
+```mermaid
+stateDiagram-v2
+    [*] --> Available
+    Available --> Available: Withdraw or TopUp
+    Available --> Locked: Lock
+    Locked --> Locked: Release or Forfeit part
+    Locked --> Available: AutoRelease, or Forfeit the whole lock
+    Locked --> Released: Release the whole lock
+    Locked --> [*]: Forfeit everything
 ```
 
-**Signatories:** `beneficiary`, `operator`
+The amounts have to add up in every version of the contract:
 
-### Collateral
+```
+currentAmount + lockedAmount == initialAmount
+```
 
-Main collateral management template.
+`Withdraw`, `TopUp` and `Forfeit` change `initialAmount` together with the balance.
+
+## Fields
 
 ```haskell
 template Collateral with
@@ -57,91 +43,53 @@ template Collateral with
     auditors : [Party]
 ```
 
-## Authorization
+The owner and the operator sign the record. The beneficiary and the auditors can see it. The contract key is `(operator, collateralId)`.
 
-- **Signatories:** `owner`, `operator`
-- **Observers:** `beneficiary` (if set) + `auditors`
-- **Contract Key:** `(operator, collateralId)`
+## Conditions
 
-## Invariants
-
-| Check | Rule |
-|-------|------|
-| Conservation | `(currentAmount + lockedAmount) == initialAmount` |
-| Initial amount | `> 0.0` |
-| Current amount | `>= 0.0` and `<= initialAmount` |
-| Locked amount | `>= 0.0` and `<= initialAmount` |
-| Asset amount | `== initialAmount` |
-| If Locked | `lockedUntil` must be `Some` |
-| If Available | `lockedAmount == 0.0` |
+| What | Rule |
+|---|---|
+| Amounts | `initialAmount` above 0, the others not below 0, and the sum above holds |
+| Asset | `asset.amount` equals `initialAmount` |
+| `Locked` | `lockedUntil` is set |
+| `Available` | `lockedAmount` is 0 |
 
 ## Choices
 
-### Lock
+| Choice | Who | When | Result |
+|---|---|---|---|
+| Lock | operator | `Available`, for up to 365 days, with an offer ID | `Locked` |
+| Release | operator | `Locked`, all of the lock or part of it | `Released`, or `Locked` with less |
+| Forfeit | operator | `Locked`, all of the lock or part of it, with a reason | A `ForfeitedCollateral` record and a new `Collateral` for what the owner keeps |
+| Withdraw | owner | Part of the free amount | Less collateral |
+| TopUp | owner | With a proof of deposit | More collateral |
+| AutoRelease | operator | At the end of the lock or later | `Available` |
 
-Lock collateral for a trade.
+`Forfeit` returns the contract ID of what the owner keeps, or `None` when nothing is left.
 
-- **Controller:** `operator`
-- **Validations:** Status `Available`, sufficient amount, positive amount, offer ID required, duration 0–365 days
-- **Result:** Status → `Locked`, amounts recalculated
+## ForfeitedCollateral
 
-### Release
-
-Release locked collateral back to owner.
-
-- **Controller:** `operator`
-- **Validations:** Status `Locked`, `amount <= lockedAmount`, positive amount
-- **Result:** If all released → `Released`; otherwise stays `Locked`
-
-### Forfeit
-
-Forfeit collateral due to violation. Creates a `ForfeitedCollateral` record.
-
-- **Controller:** `operator`
-- **Validations:** Status `Locked`, `amount <= lockedAmount`, reason required
-- **Result:** `ForfeitedCollateral` created for beneficiary, original archived
-
-!!! info "Bug Fix P0-13"
-    Added `ForfeitedCollateral` creation — previously forfeiture just archived without transferring to beneficiary.
-
-### Withdraw
-
-Owner withdraws available (unlocked) collateral.
-
-- **Controller:** `owner`
-- **Validations:** `currentAmount > 0`, `amount <= currentAmount`, positive amount
-- **Post-condition:** Conservation invariant verified after withdrawal
-
-!!! info "Bug Fix P0-14"
-    Added explicit invariant check after withdrawal: `(newCurrentAmount + lockedAmount) == newInitialAmount`
-
-### TopUp
-
-Owner adds more collateral.
-
-- **Controller:** `owner`
-- **Validations:** Positive amount, deposit proof required
-- **Result:** Both `initialAmount` and `currentAmount` increase
-
-### AutoRelease
-
-Automatically release expired locks.
-
-- **Controller:** `operator`
-- **Validations:** Status `Locked`, lock time expired
-
-!!! info "Bug Fix P0-20"
-    Changed `>` to `>=` for expiry comparison — allows release at exact expiry time, not just after.
-
-## Lifecycle
-
-```mermaid
-stateDiagram-v2
-    [*] --> Available: Create
-    Available --> Locked: Lock
-    Available --> Available: Withdraw / TopUp
-    Locked --> Available: AutoRelease
-    Locked --> Released: Release (full)
-    Locked --> Locked: Release (partial)
-    Locked --> [*]: Forfeit
+```haskell
+template ForfeitedCollateral with
+    beneficiary : Party           -- Party receiving forfeited funds
+    asset : Asset                 -- Forfeited asset
+    amount : Decimal              -- Forfeited amount
+    sourceCollateralId : Text     -- Original collateral ID
+    forfeitedAt : Time            -- Forfeiture timestamp
+    reason : Text                 -- Forfeiture reason
+    operator : Party              -- Platform operator
 ```
+
+The operator signs this record and the beneficiary can see it.
+
+## Limits
+
+- The owner cannot withdraw everything, because `initialAmount` has to stay above 0.
+- After `Release` of the whole lock the status is `Released`. The owner can still withdraw, but the operator cannot lock this record again.
+
+## Past bugs
+
+- P0-13: `Forfeit` closed the record and created nothing for the beneficiary.
+- P0-14: `Withdraw` did not check that the amounts still add up.
+- P0-20: `AutoRelease` did not work at the exact moment a lock ended.
+- `Forfeit` always failed: it archived the contract twice and needed a signature from the beneficiary. It also dropped whatever was not forfeited.

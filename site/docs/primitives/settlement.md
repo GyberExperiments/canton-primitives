@@ -1,41 +1,28 @@
 # Settlement
 
-**Module:** `Settlement` | **LOC:** 308 | **Choices:** 8
+`daml/OTC/Settlement.daml`
 
-Multi-confirmation settlement with dispute resolution. Tracks the payment confirmation process from initial payment through blockchain confirmations to final completion.
-
----
-
-## Status Lifecycle
-
-```haskell
-data SettlementStatus
-  = PendingPayment     -- Awaiting payment
-  | PaymentReceived    -- Payment received, awaiting confirmation
-  | Confirming         -- Confirming on blockchain
-  | Completed          -- Settlement completed
-  | Disputed           -- Under dispute
-  | Failed             -- Settlement failed
-```
+Follows a payment on another blockchain until it has enough confirmations.
 
 ```mermaid
 stateDiagram-v2
     [*] --> PendingPayment
     PendingPayment --> PaymentReceived: ConfirmPayment
-    PendingPayment --> Disputed: DisputeSettlement
     PendingPayment --> [*]: TimeoutSettlement
     PaymentReceived --> Confirming: AddConfirmation
-    PaymentReceived --> Disputed: DisputeSettlement
     PaymentReceived --> [*]: TimeoutSettlement
     Confirming --> Confirming: AddConfirmation
-    Confirming --> Completed: AddConfirmation (threshold)
+    Confirming --> Completed: last AddConfirmation
     Confirming --> Disputed: DisputeSettlement
+    Disputed --> Confirming: ResolveDispute, continue
+    Disputed --> Failed: ResolveDispute, stop
     Completed --> [*]: CompleteSettlement
-    Disputed --> Confirming: ResolveDispute (continue)
-    Disputed --> [*]: ResolveDispute (fail)
+    Failed --> [*]: FailSettlement
 ```
 
-## Template Fields
+A dispute can also be raised before the payment is confirmed, and `FailSettlement` works in every status except `Completed`.
+
+## Fields
 
 ```haskell
 template Settlement with
@@ -61,91 +48,39 @@ template Settlement with
     auditors : [Party]
 ```
 
-## Authorization
+The operator signs the settlement. The buyer, the seller and the auditors can see it. The contract key is `(operator, settlementId)`.
 
-- **Signatory:** `operator`
-- **Observers:** `buyer`, `seller`, `auditors`
-- **Contract Key:** `(operator, settlementId)`
+## Conditions
 
-## Invariants
-
-| Check | Rule |
-|-------|------|
-| Total amount | `totalAmount == quantity * price.rate` |
-| Quantity | `> 0.0` |
-| Price | `> 0.0` |
-| Confirmations | `0 <= confirmations <= requiredConfirmations` |
-| Extensions | `0 <= extensionCount <= 3` |
-| IDs | All non-empty |
-| Payment proof | Non-empty |
-| Deadline | After creation |
-| Completed time | If set, between creation and update |
+| What | Rule |
+|---|---|
+| Total | `totalAmount == quantity * price.rate`, and all three are above 0 |
+| Confirmations | Between 0 and `requiredConfirmations` |
+| Extensions | Between 0 and 3 |
+| Names and proof | The three IDs and `paymentProof` are not empty |
+| Deadline | Later than the creation time |
+| Completion time | Between the creation and the last update, if set |
 
 ## Choices
 
-### ConfirmPayment
+| Choice | Who | When | Result |
+|---|---|---|---|
+| ConfirmPayment | buyer | `PendingPayment`, before the deadline, with a transaction hash of at least 32 characters | `PaymentReceived` |
+| AddConfirmation | operator | `PaymentReceived` or `Confirming` | One more confirmation, `Completed` at the last one |
+| CompleteSettlement | operator | `Completed` | Closed |
+| DisputeSettlement | buyer, seller or operator | Any status except `Completed`, with a reason | `Disputed` |
+| ResolveDispute | operator | `Disputed`, with a decision | `Confirming` or `Failed` |
+| FailSettlement | operator | Any status except `Completed`, with a reason | Closed |
+| ExtendDeadline | operator | Fewer than 3 extensions so far | A later deadline |
+| TimeoutSettlement | operator | `PendingPayment` or `PaymentReceived`, after the deadline | Closed |
 
-Buyer confirms payment was sent.
+## Limits
 
-- **Controller:** `buyer`
-- **Validations:** Status `PendingPayment`, deadline not passed, tx hash >= 32 chars
-- **Result:** Status → `PaymentReceived`
+- The transaction hash is stored as text. Nobody looks it up on the other chain.
+- If a dispute is raised before the payment and resolved with "continue", the settlement goes to `Confirming` without a payment hash from the buyer.
+- The reasons for a dispute, a failure and a resolution are not stored.
 
-### AddConfirmation
+## Past bugs
 
-Add a blockchain confirmation.
-
-- **Controller:** `operator`
-- **Validations:** Status `PaymentReceived` or `Confirming`, not fully confirmed
-- **Result:** Confirmation count incremented; auto-transitions to `Completed` when threshold reached
-
-### CompleteSettlement
-
-Finalize and archive the settlement.
-
-- **Controller:** `operator`
-- **Validations:** Sufficient confirmations, status `Completed`
-- **Result:** Contract archived
-
-### DisputeSettlement
-
-Raise a dispute.
-
-- **Controller:** buyer, seller, or operator
-- **Validations:** Status is not `Completed`, reason required
-- **Result:** Status → `Disputed`
-
-### ResolveDispute
-
-Resolve a dispute — continue or fail the settlement.
-
-- **Controller:** `operator`
-- **Validations:** Status is `Disputed` (fix P0-10), resolution required
-- **Result:** If `continueSettlement` → `Confirming`; else → `Failed`
-
-!!! warning "Bug Fix P0-10"
-    Original code had inverted logic (`status /= Disputed` instead of `status == Disputed`). Fixed to correctly require disputed status.
-
-### FailSettlement
-
-Mark settlement as failed.
-
-- **Controller:** `operator`
-- **Validations:** Status is not `Completed`, reason required
-- **Result:** Contract archived
-
-### ExtendDeadline
-
-Extend settlement deadline (max 3 times).
-
-- **Controller:** `operator`
-- **Validations:** `extensionCount < 3`, new deadline after current
-- **Result:** Deadline updated, count incremented
-
-### TimeoutSettlement
-
-Auto-fail after deadline.
-
-- **Controller:** `operator`
-- **Validations:** Deadline passed, status `PendingPayment` or `PaymentReceived`
-- **Result:** Contract archived
+- P0-10: `ResolveDispute` accepted every status except `Disputed`. The check was inverted.
+- The choices that close a settlement archived it twice and always failed. `ClosingTest.daml` now covers each of them.

@@ -1,162 +1,40 @@
 # Canton DeFi Primitives
 
-Open-source DAML smart contract library for institutional DeFi on [Canton Network](https://www.canton.network/).
+DAML contracts for over-the-counter (OTC) trading, three-party escrow, collateral and settlement on [Canton](https://www.canton.network/). Take them as a starting point for your own application.
 
-Building blocks for OTC trading, escrow, collateral management, and multi-confirmation settlement — with sub-transaction privacy, mathematical invariant proofs, and full lifecycle testing.
+The contracts record the state of a deal: who agreed to what, how much collateral is locked, how many payment confirmations have arrived. They do not hold or move tokens. An application that uses them has to connect each step to a real asset transfer.
 
-```
-1,672 LOC  ·  5 contracts  ·  28 choices  ·  50+ invariant assertions  ·  6 test scenarios
-```
-
----
-
-## Why Canton Primitives
-
-Canton Network provides sub-transaction privacy and multi-party authorization — but there are no reusable DeFi building blocks. This library fills that gap.
-
-**The problem:** Every Canton dApp rebuilds OTC, escrow, and settlement from scratch.
-
-**The solution:** Tested, composable primitives that any Canton application can import and use.
-
-> **Status:** the contracts have test scenarios and inline invariants. They have **not** had an independent security audit and have not been used with real assets. Review them before you rely on them.
-
-Key design principles:
-
-- **Invariant-first** — every state transition is guarded by mathematical assertions (e.g., collateral conservation law: `currentAmount + lockedAmount == initialAmount`)
-- **Multi-party authorization** — all sensitive operations require explicit consent from relevant parties
-- **Documented bug fixes** — 6 critical fixes (P0-10 through P0-20) are inline-documented so auditors can trace the reasoning
-- **Self-trade prevention** — built-in protection against wash trading
-
----
+> **Status:** 17 test scripts pass. There has been **no independent security audit**, and the contracts have not been used with real assets. They are written for DAML SDK 2.9.3. [Canton Network](https://docs.canton.network/) now runs on version 3, which is not backward compatible, so they have to be ported before they can run there.
 
 ## Contracts
 
-### OtcTypes — Core Data Types
-`daml/OTC/OtcTypes.daml` · 106 LOC
+| Contract | What it records | Choices |
+|---|---|---|
+| [`OtcOffer`](site/docs/primitives/otc-offer.md) | An offer to buy or sell, open to anyone or addressed to one counterparty. It can be filled in parts. | 6 |
+| [`Escrow`](site/docs/primitives/escrow.md) | A deposit between a buyer and a seller, with an arbiter for disputes. | 10 |
+| [`Collateral`](site/docs/primitives/collateral.md) | An owner's collateral: how much is free, how much is locked and until when. | 6 |
+| [`Settlement`](site/docs/primitives/settlement.md) | A payment on another blockchain and the confirmations it has so far. | 8 |
 
-Shared types used across all contracts:
+The shared data types are in [`OtcTypes`](site/docs/primitives/otc-types.md).
 
-| Type | Description |
-|------|-------------|
-| `Asset` | Symbol, amount, chain, optional contract address |
-| `Price` | Rate + currency |
-| `OtcStatus` | Pending → Active → PartiallyFilled → Filled / Cancelled / Expired / Disputed |
-| `CollateralInfo` | ID, asset, lock time, status |
-| `SettlementInfo` | Settlement ID, payment proof (SHA-256), confirmations |
-| `VolumeLimits` | Min/max order size constraints |
-| `AcceptResult` | Trade ID, quantity, price, settlement time, slippage (basis points) |
+## What the contracts check
 
-Built-in validation: `ensureAsset`, `ensurePrice`, `ensureVolumeLimits`.
+- Each contract states the conditions its data must meet, and DAML refuses to create a contract that breaks them. For collateral, `currentAmount + lockedAmount` must equal `initialAmount`.
+- Each choice checks who is exercising it. The maker of an offer, for example, cannot accept it.
+- Six past bugs (P0-10 to P0-14 and P0-20) are explained in comments next to their fixes.
 
----
+## Known limits
 
-### OtcOffer — OTC Trading
-`daml/OTC/OtcOffer.daml` · 278 LOC · 6 choices
+- Time comes from the caller. Deadlines are compared with the `currentTime` argument, and the contracts do not read ledger time. Someone who passes an old time can accept an expired offer.
+- The compliance result, the payment proofs and the confirmation count also come from the caller. The contracts store or check these values but cannot tell whether they are true.
+- `Accept` returns a trade ID and a settlement ID and creates no escrow or settlement. Your application does that with the result.
+- The operator is the only signatory of `Escrow` and `Settlement`. Buyer, seller and arbiter can see these contracts and exercise their own choices.
 
-Full and partial fill OTC trading with compliance controls.
+The page of each contract lists the limits specific to it.
 
-```
-                          ┌──────────┐
-                          │ Pending  │
-                          └────┬─────┘
-                               │ Activate
-                          ┌────▼─────┐
-                     ┌────│  Active  │────┐
-                     │    └────┬─────┘    │
-                Accept│        │ Cancel   │Expire
-                     │    ┌────▼─────┐    │
-                     │    │Cancelled │    │
-                ┌────▼────┴──────────┴────▼───┐
-                │  Filled / PartiallyFilled   │
-                └─────────────────────────────┘
-```
+## Build and test
 
-**Choices:** Activate · Accept (partial fills, slippage calc) · Cancel · Expire · Settle · Dispute
-
-**Key features:**
-- Partial fills with automatic remainder contract creation and recalculated volume limits
-- Designated counterparty or open offers
-- Compliance fields: `minComplianceLevel`, `allowedJurisdictions`, `auditors`
-- Self-trade prevention (initiator ≠ counterparty)
-- Expiry time validation
-
----
-
-### Escrow — Three-Party Escrow with Arbitration
-`daml/OTC/Escrow.daml` · 358 LOC · 10 choices
-
-Buyer, seller, and neutral arbiter. Supports partial release, dispute resolution, and auto-expiry.
-
-```
-  Created ──Deposit──▶ Deposited ──Release──▶ Released
-     │                    │
-     │               Dispute│
-     │                    ▼
-     │                Disputed ──Arbitrate──▶ Arbitrated
-     │                                           │
-     └──AutoExpire──▶ (archived)      ExecuteArbitration
-                                                 │
-                                          ▼ (routed by decision)
-```
-
-**Choices:** Deposit · Release · PartialRelease · Refund · Dispute · Arbitrate · ExecuteArbitration · CancelEscrow · ExtendDeadline (max 3) · AutoExpire
-
----
-
-### Collateral — Collateral Management with Conservation Law
-`daml/OTC/Collateral.daml` · 309 LOC · 7 choices
-
-The core invariant is checked on **every** state transition:
-
-```
-currentAmount + lockedAmount == initialAmount
-```
-
-Collateral cannot be created or destroyed — only transferred between states or explicitly withdrawn/forfeited.
-
-```
-  Available ──Lock──▶ Locked ──Release──▶ Available
-                        │
-                    Forfeit│
-                        ▼
-                  ForfeitedCollateral (new record for beneficiary)
-```
-
-**Choices:** Lock (0–365 days) · Release · Forfeit · Withdraw · TopUp · AutoRelease · (creates `ForfeitedCollateral` template on forfeit)
-
----
-
-### Settlement — Multi-Confirmation Settlement
-`daml/OTC/Settlement.daml` · 308 LOC · 8 choices
-
-Payment confirmation flow with blockchain confirmation tracking.
-
-```
-  PendingPayment ──ConfirmPayment──▶ PaymentReceived ──AddConfirmation──▶ Confirming
-                                                                             │
-                                                              (threshold met)│
-                                                                             ▼
-                                                                        Completed
-```
-
-**Choices:** ConfirmPayment · AddConfirmation · CompleteSettlement · DisputeSettlement · ResolveDispute · FailSettlement · ExtendDeadline (max 3) · TimeoutSettlement
-
-**Validation:** `totalAmount == quantity * price.rate`, payment proof ≥ 32 chars (SHA-256), confirmation counter bounded by required threshold.
-
----
-
-## Testing
-
-`daml/OTC/Test.daml` · 313 LOC · 6 scenarios
-
-| Test | What it covers |
-|------|---------------|
-| `testOfferLifecycle` | Create → Activate → Accept (full fill) → verify result |
-| `testPartialFill` | Accept 3 of 10 ETH → verify remainder contract with 7 ETH |
-| `testCancelOffer` | Create → Cancel → verify archived |
-| `testCollateralLifecycle` | Create → Lock 2000 → Release → verify conservation invariant |
-| `testSelfTradePrevention` | Alice tries to accept own offer → must fail |
-| `testOfferExpiry` | Create with expiry → Expire after deadline → verify archived |
+You need the [DAML SDK 2.9.3](https://github.com/digital-asset/daml/releases/tag/v2.9.3).
 
 ```bash
 cd daml
@@ -164,64 +42,19 @@ daml build
 daml test
 ```
 
-Expected output:
-```
-Test Summary
-  OTC/Test:testOfferLifecycle: ok
-  OTC/Test:testPartialFill: ok
-  OTC/Test:testCancelOffer: ok
-  OTC/Test:testCollateralLifecycle: ok
-  OTC/Test:testSelfTradePrevention: ok
-  OTC/Test:testOfferExpiry: ok
-```
+`Test.daml` covers offers and the collateral lock. `ClosingTest.daml` covers every choice that closes an escrow, a settlement or a collateral record. [More about the tests](site/docs/primitives/testing.md).
 
----
-
-## Project Structure
+## Repository
 
 ```
 canton-primitives/
 ├── daml/
-│   ├── daml.yaml                   # DAML SDK 2.9.3
-│   └── OTC/
-│       ├── OtcTypes.daml           # Shared data types & validation
-│       ├── OtcOffer.daml           # OTC trading (6 choices)
-│       ├── Escrow.daml             # 3-party escrow (10 choices)
-│       ├── Collateral.daml         # Collateral management (7 choices)
-│       ├── Settlement.daml         # Settlement process (8 choices)
-│       └── Test.daml               # 6 lifecycle test scenarios
-└── site/                           # MkDocs documentation site
-    ├── mkdocs.yml
-    └── docs/                       # Primitives, architecture, CIP compliance
+│   ├── daml.yaml
+│   └── OTC/            # contracts and tests
+└── site/               # MkDocs documentation
 ```
 
----
-
-## CIP Compliance
-
-| CIP | Standard | How |
-|-----|----------|-----|
-| CIP-0056 | Token Standard | All primitives accept CIP-0056 tokens |
-| CIP-0047 | Activity Markers | Trade events for Featured App tracking |
-| CIP-0082 | Governance | GPL v3 — Foundation can fork/maintain |
-| CIP-0103 | Wallet Standard | Integrates with compliant wallets |
-
----
-
-## Planned Primitives
-
-- **Matching Engine** — on-chain order book with price-time priority
-- **Liquidity Pools** — constant-product AMM (x·y=k) for DAML
-- **Price Oracle** — multi-source feeds with median aggregation
-- **Atomic Swaps** — two-phase cross-asset swaps with timeout
-- **Multi-Party Settlement** — batch netting across N parties
-- **Compliance Gateway** — pluggable per-jurisdiction checks
-
----
-
-## Documentation
-
-Full documentation is available via MkDocs:
+The documentation is published at [gyberexperiments.github.io/canton-primitives](https://gyberexperiments.github.io/canton-primitives/). To read it locally:
 
 ```bash
 cd site
@@ -229,23 +62,18 @@ pip install mkdocs-material
 mkdocs serve
 ```
 
-Or browse the `site/docs/` directory directly.
+## Canton Improvement Proposals
 
----
+The contracts do not implement the CIP-0056 token interfaces, so CIP-0056 tokens cannot be locked or transferred by them yet. [Where the other proposals stand](site/docs/cip-compliance.md).
 
-## Related
+## Ideas for later
 
-- [canton-defi-infrastructure](https://github.com/TheMacroeconomicDao/canton-defi-infrastructure) — Full platform: Rust SDK, REST/gRPC APIs, Next.js frontend
+No code exists for these yet: an on-chain order book, constant-product liquidity pools, a price oracle that takes the median of several feeds, two-phase atomic swaps, netting across many parties and per-jurisdiction compliance checks.
 
 ## Contributors
 
-- [GyberExperiment](https://github.com/GyberExperiments)
-- [zalomax](https://github.com/zalomax)
+[GyberExperiment](https://github.com/GyberExperiments) and [zalomax](https://github.com/zalomax). To report a bug or suggest a change, [open an issue](https://github.com/GyberExperiments/canton-primitives/issues).
 
 ## License
 
-GPL v3 — see [LICENSE](./LICENSE).
-
----
-
-Built by [Gybernaty](https://github.com/GyberExperiments) for Canton Network.
+GPL v3, see [LICENSE](./LICENSE).
