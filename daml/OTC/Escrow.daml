@@ -141,8 +141,8 @@ template Escrow
         -- Validation: Release proof required
         assertMsg "Release proof required" (releaseProof /= "")
 
-        -- Archive escrow (funds released to seller)
-        archive self
+        -- Exercising the choice archives the escrow (funds go to the seller)
+        return ()
 
     -- | Partial release - release partial funds to seller
     choice PartialRelease : ContractId Escrow
@@ -192,8 +192,8 @@ template Escrow
         -- Validation: Refund reason required
         assertMsg "Refund reason required" (refundReason /= "")
 
-        -- Archive escrow (funds refunded to buyer)
-        archive self
+        -- Exercising the choice archives the escrow (funds go back to the buyer)
+        return ()
 
     -- | Dispute - raise a dispute
     choice Dispute : ContractId Escrow
@@ -276,11 +276,11 @@ template Escrow
           Some True -> do
             -- Arbiter favors buyer - refund to buyer
             -- In production, this would trigger actual fund transfer
-            archive self  -- Funds returned to buyer
+            return ()  -- Funds returned to buyer
           Some False -> do
             -- Arbiter favors seller - release to seller
             -- In production, this would trigger actual fund transfer
-            archive self  -- Funds released to seller
+            return ()  -- Funds released to seller
           None -> abort "Arbiter decision missing"
 
     -- | Cancel escrow - cancel before deposit
@@ -301,8 +301,8 @@ template Escrow
         -- Validation: Reason required
         assertMsg "Cancellation reason required" (reason /= "")
 
-        -- Archive escrow
-        archive self
+        -- Exercising the choice archives the escrow
+        return ()
 
     -- | Extend deadline - extend escrow deadline
     choice ExtendDeadline : ContractId Escrow
@@ -353,5 +353,5 @@ template Escrow
         assertMsg "Can only auto-expire active escrows"
           (status == Created || status == Deposited)
 
-        -- Archive escrow
-        archive self
+        -- Exercising the choice archives the escrow
+        return ()

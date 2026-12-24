@@ -1,79 +1,38 @@
-# Quick Start
+# Build and test
 
-## Prerequisites
-
-- [DAML SDK 2.9.3](https://docs.daml.com/getting-started/installation.html) installed
-- Git
-
-## Clone and Build
+You need Git and the [DAML SDK 2.9.3](https://github.com/digital-asset/daml/releases/tag/v2.9.3).
 
 ```bash
 git clone https://github.com/GyberExperiments/canton-primitives.git
 cd canton-primitives/daml
 daml build
-```
-
-## Run Tests
-
-```bash
 daml test
 ```
 
-Expected output:
+All 17 test scripts should pass. [What each one covers](primitives/testing.md).
 
-```
-Test Summary
-  OTC/Test:testOfferLifecycle: ok
-  OTC/Test:testPartialFill: ok
-  OTC/Test:testCancelOffer: ok
-  OTC/Test:testCollateralLifecycle: ok
-  OTC/Test:testSelfTradePrevention: ok
-  OTC/Test:testOfferExpiry: ok
-```
-
-All 6 tests should pass.
-
-## Project Structure
+## Project structure
 
 ```
 daml/
-├── daml.yaml           # Project config (SDK 2.9.3)
+├── daml.yaml
 └── OTC/
-    ├── OtcTypes.daml   # Shared data types (106 LOC)
-    ├── OtcOffer.daml   # OTC trading template (278 LOC)
-    ├── Escrow.daml     # Three-party escrow (358 LOC)
-    ├── Collateral.daml # Collateral management (309 LOC)
-    ├── Settlement.daml # Settlement process (308 LOC)
-    └── Test.daml       # Test scenarios (313 LOC)
+    ├── OtcTypes.daml      # shared data types
+    ├── OtcOffer.daml      # offers
+    ├── Escrow.daml        # three-party escrow
+    ├── Collateral.daml    # collateral and forfeited collateral
+    ├── Settlement.daml    # payment confirmations
+    ├── Test.daml          # tests for offers and collateral
+    └── ClosingTest.daml   # tests for the choices that close a contract
 ```
 
-## Configuration
+## Create an offer
 
-`daml.yaml` defines the project:
-
-```yaml
-sdk-version: 2.9.3
-name: canton-primitives
-version: 1.0.0
-source: OTC
-parties:
-  - Operator
-  - Trader1
-  - Trader2
-  - Auditor
-dependencies:
-  - daml-prim
-  - daml-stdlib
-  - daml-script
-```
-
-## Basic Usage Example
-
-### Create an OTC Offer
+The initiator and the operator both sign an offer, so both have to submit it.
 
 ```haskell
 -- Create a public buy offer for 1000 USDC
-offer <- submit operator do
+offerCid <- submitMulti [operator, alice] [] do
   createCmd OtcOffer with
     offerId = "offer-001"
     operator = operator
@@ -104,34 +63,18 @@ offer <- submit operator do
     auditors = [auditor]
 ```
 
-### Accept the Offer
+## Accept it
+
+Bob is not a party to this public offer, so he submits with read access from the operator.
 
 ```haskell
--- Bob accepts the full offer
-result <- submit bob do
+result <- submitMulti [bob] [operator] do
   exerciseCmd offerCid Accept with
     acceptor = bob
     requestedQuantity = 1000.0
     complianceOk = True
     currentTime = now
-    paymentProof = "0xabc123..."
+    paymentProof = "0xabc123"
 ```
 
-### Create Escrow
-
-```haskell
--- Create escrow for the trade
-escrow <- submit operator do
-  createCmd Escrow with
-    escrowId = "escrow-001"
-    offerId = "offer-001"
-    ...
-    amount = 1000.0
-    status = Created
-```
-
-## Next Steps
-
-- Read the [OTC Offer](primitives/otc-offer.md) specification for full contract details
-- Explore [Escrow](primitives/escrow.md) for the 10-choice dispute resolution flow
-- Review the [Architecture](architecture/canton-network.md) for Canton Network integration
+`result` holds the trade ID, the settlement ID, the quantity and the price. The offer is closed. To hold a deposit or track a payment for this trade, create an [Escrow](primitives/escrow.md) or a [Settlement](primitives/settlement.md) from the result. `ClosingTest.daml` has a complete example of each.

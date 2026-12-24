@@ -1,12 +1,10 @@
 # OTC Types
 
-**Module:** `OtcTypes` | **LOC:** 106
+`daml/OTC/OtcTypes.daml`
 
-Core data types and structures shared across all OTC contracts.
+The data types that the other contracts share.
 
----
-
-## Data Types
+## Data types
 
 ### OtcSide
 
@@ -20,7 +18,7 @@ data OtcSide
 
 ### OtcStatus
 
-Offer status lifecycle — defines all possible states of an OTC offer.
+The status of an offer. The choices of `OtcOffer` set `Active`, `Filled` and `Disputed`. An offer that is accepted, cancelled or expired is closed, so `PartiallyFilled`, `Cancelled`, `Expired` and `Rejected` are never set today.
 
 ```haskell
 data OtcStatus
@@ -34,25 +32,9 @@ data OtcStatus
   | Rejected        -- Rejected by counterparty
 ```
 
-```mermaid
-stateDiagram-v2
-    [*] --> Pending
-    Pending --> Active: Activate
-    Active --> PartiallyFilled: Partial Accept
-    Active --> Filled: Full Accept
-    Active --> Cancelled: Cancel
-    Active --> Expired: Expire
-    Active --> Disputed: Dispute
-    PartiallyFilled --> Filled: Accept remaining
-    PartiallyFilled --> Cancelled: Cancel
-    PartiallyFilled --> Disputed: Dispute
-    Disputed --> Active: Resolve (continue)
-    Disputed --> Cancelled: Resolve (cancel)
-```
-
 ### Asset
 
-Multi-chain asset information.
+What is being traded. This is a plain record and does not point to a token on the ledger.
 
 ```haskell
 data Asset = Asset with
@@ -62,7 +44,7 @@ data Asset = Asset with
     contractAddress : Optional Text  -- Contract address for tokens
 ```
 
-**Invariant:** `amount >= 0.0`
+Must hold: `amount >= 0.0`
 
 ### Price
 
@@ -72,7 +54,7 @@ data Price = Price with
     currency : Text            -- Currency denomination
 ```
 
-**Invariant:** `rate > 0.0`
+Must hold: `rate > 0.0`
 
 ### VolumeLimits
 
@@ -82,11 +64,11 @@ data VolumeLimits = VolumeLimits with
     maxAmount : Decimal        -- Maximum order size
 ```
 
-**Invariant:** `minAmount > 0.0 && maxAmount > 0.0 && minAmount <= maxAmount`
+Must hold: `minAmount > 0.0 && maxAmount > 0.0 && minAmount <= maxAmount`
 
 ### PartyInfo
 
-Party information with cryptographic signature.
+A party with a signature. The current contracts do not use this type.
 
 ```haskell
 data PartyInfo = PartyInfo with
@@ -137,7 +119,7 @@ data CollateralInfo = CollateralInfo with
 
 ### AcceptResult
 
-Result returned when an offer is accepted.
+What `Accept` returns. `slippageBps` is always 0.
 
 ```haskell
 data AcceptResult = AcceptResult with
@@ -149,9 +131,9 @@ data AcceptResult = AcceptResult with
     slippageBps : Int          -- Price slippage in basis points
 ```
 
-## Invariant Functions
+## Validation functions
 
-Each type has an `ensure*` function that validates invariants:
+The contracts call these functions in their `ensure` clauses.
 
 | Function | Checks |
 |----------|--------|

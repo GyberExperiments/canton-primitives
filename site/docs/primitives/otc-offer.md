@@ -1,12 +1,20 @@
-# OTC Offer
+# OTC offer
 
-**Module:** `OtcOffer` | **LOC:** 278 | **Choices:** 6
+`daml/OTC/OtcOffer.daml`
 
-The main OTC trading template. Represents an offer to buy or sell an asset with specific terms, supporting full and partial fills, expiration, and dispute resolution.
+An offer to buy or sell an asset at a fixed price. It can be open to anyone or addressed to one counterparty, and it can be filled in parts.
 
----
+```mermaid
+stateDiagram-v2
+    [*] --> Pending
+    Pending --> Active: Activate
+    Active --> Active: Accept part
+    Active --> [*]: Accept in full
+    Active --> [*]: Cancel or Expire
+    Active --> Disputed: Dispute
+```
 
-## Template Fields
+## Fields
 
 ```haskell
 template OtcOffer with
@@ -28,126 +36,58 @@ template OtcOffer with
     auditors : [Party]                  -- Regulatory observers
 ```
 
-## Authorization
+The initiator and the operator sign the offer. The designated counterparty, if there is one, and the auditors can see it. The contract key is `(operator, offerId)`.
 
-- **Signatories:** `initiator`, `operator`
-- **Observers:** `counterparty` (if specified) + `auditors`
-- **Contract Key:** `(operator, offerId)` — maintainer: `operator`
+## Conditions
 
-## Invariants
+DAML refuses to create an offer that breaks one of these.
 
-The contract enforces on every state transition:
-
-| Check | Rule |
-|-------|------|
-| Quantity | `> 0.0` |
-| Min order | `> 0.0` |
-| Max order | `>= min` and `<= quantity` |
-| Price | `> 0.0` |
-| Asset amount | `> 0.0` and `== quantity` |
-| Offer ID | Non-empty |
-| Expiry | If set, must be after creation time |
-| Self-trade | Initiator cannot be the designated counterparty |
-| Type invariants | `ensureAsset`, `ensurePrice`, `ensureVolumeLimits` |
+| What | Rule |
+|---|---|
+| Quantity | Above 0 and equal to `asset.amount` |
+| Limits | `0 < minAmount <= maxAmount <= quantity` |
+| Price | Above 0 |
+| Names | Offer ID, asset symbol and chain are not empty |
+| Expiry | Later than the creation time, if set |
+| Counterparty | Not the initiator |
 
 ## Choices
 
 ### Activate
 
-Transition from `Pending` to `Active`.
-
-| Property | Value |
-|----------|-------|
-| Controller | `activator` |
-| Authorization | Only operator |
-| Pre-condition | `status == Pending` |
-| Post-condition | `status = Active` |
+The operator moves a `Pending` offer to `Active`.
 
 ### Accept
 
-Counterparty accepts the offer (full or partial fill).
+A taker accepts the whole offer or part of it. The contract checks that:
 
-| Property | Value |
-|----------|-------|
-| Controller | `acceptor` |
-| Returns | `AcceptResult` |
+1. the taker is not the initiator;
+2. `currentTime` is not past the expiry time;
+3. the offer is `Active`;
+4. the taker is the designated counterparty, if one is set;
+5. the quantity is within the limits;
+6. `complianceOk` is `True`.
 
-**Validations:**
-
-1. **Self-trade prevention** (P1-16) — `acceptor /= initiator`
-2. **Expiry check** — current time must be before expiry
-3. **Status check** — must be `Active` or `PartiallyFilled`
-4. **Designated counterparty** — if set, only that party can accept
-5. **Quantity limits** — within `minAmount..maxAmount` and `<= quantity`
-6. **Compliance** — `complianceOk` must be `True`
-
-**Partial Fill Logic (P1-19):**
-
-When `requestedQuantity < quantity`, the contract:
-
-1. Creates a new `OtcOffer` with `remainingQuantity = quantity - requestedQuantity`
-2. Recalculates `maxAmount` for the remainder: `min(remainingQuantity, limits.maxAmount)`
-3. Original contract is consumed
+After a partial fill, a new offer holds the remainder. Its `maxAmount` is lowered to the remaining quantity if needed. A fill that would leave less than `minAmount` is rejected.
 
 ### Cancel
 
-Initiator cancels their offer.
-
-| Property | Value |
-|----------|-------|
-| Controller | `canceller` |
-| Authorization | Initiator or operator |
-| Pre-condition | `status /= Filled`, reason non-empty |
-| Post-condition | Contract archived |
+The initiator or the operator closes the offer and gives a reason. A `Filled` offer cannot be cancelled.
 
 ### Expire
 
-Automatic expiration by operator.
-
-| Property | Value |
-|----------|-------|
-| Controller | `operator` |
-| Pre-condition | Expiry time set and `currentTime > expiresAt` |
-| Post-condition | Contract archived |
+The operator closes the offer once `currentTime` is past the expiry time.
 
 ### Settle
 
-Complete settlement after payment confirmation.
-
-| Property | Value |
-|----------|-------|
-| Controller | `settler` |
-| Authorization | Only operator |
-| Pre-condition | Settlement info exists, `confirmationCount >= 2` |
-| Post-condition | `status = Filled`, settlement marked complete |
+The operator marks the offer as `Filled` when it has settlement details and at least 2 confirmations.
 
 ### Dispute
 
-Raise a dispute on the offer.
+The initiator, the designated counterparty or the operator marks the offer as `Disputed` and gives a reason. The reason is not stored.
 
-| Property | Value |
-|----------|-------|
-| Controller | `disputer` |
-| Authorization | Initiator, counterparty, or operator |
-| Pre-condition | Reason non-empty |
-| Post-condition | `status = Disputed` |
+## Limits
 
-## Lifecycle
-
-```mermaid
-sequenceDiagram
-    participant Alice as Maker (Alice)
-    participant Op as Operator
-    participant Bob as Taker (Bob)
-
-    Alice->>Op: Create OtcOffer (Pending)
-    Op->>Op: Activate → Active
-    Bob->>Alice: Accept (full/partial)
-    alt Full Fill
-        Note over Alice,Bob: Contract consumed, AcceptResult returned
-    else Partial Fill
-        Note over Alice,Bob: New OtcOffer created with remainder
-    end
-    Op->>Op: Settle (≥2 confirmations)
-    Note over Alice,Bob: Status = Filled
-```
+- `Accept` does not store settlement details, so `Settle` works only for an offer that was created with `settlementInfo`.
+- There is no choice that resolves a disputed offer. It can still be cancelled.
+- `minComplianceLevel` and `allowedJurisdictions` are stored but not checked.

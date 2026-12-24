@@ -1,78 +1,28 @@
-# Overview
+# How a trade goes through the contracts
 
-## What Are Canton Primitives?
+1. The maker and the operator create an `OtcOffer`. It starts as `Pending`, and the operator activates it.
+2. A taker accepts the offer in full or in part. `Accept` returns a trade ID, a settlement ID and the agreed quantity and price.
+3. Your application uses that result to create an `Escrow`, a `Settlement` or both. The contracts do not create each other.
+4. The buyer reports the deposit or the payment, and the operator adds confirmations.
+5. The escrow is released or refunded, or the settlement is completed. Each of these closes its contract.
 
-Canton Primitives is a collection of reusable DAML smart contracts designed for institutional DeFi on Canton Network. These contracts provide the foundational building blocks — OTC trading, escrow, collateral management, and settlement — that any Canton dApp can integrate.
+`Collateral` stands beside the trade. The operator locks part of an owner's collateral for an offer and later releases it or forfeits it to the other side.
 
-## Why Canton Network?
+## Who signs what
 
-Canton Network provides unique properties essential for institutional finance:
+| Contract | Signatories | Observers |
+|---|---|---|
+| `OtcOffer` | initiator, operator | designated counterparty, auditors |
+| `Escrow` | operator | buyer, seller, arbiter, auditors |
+| `Collateral` | owner, operator | beneficiary, auditors |
+| `ForfeitedCollateral` | operator | beneficiary |
+| `Settlement` | operator | buyer, seller, auditors |
 
-- **Sub-transaction privacy** — parties only see data relevant to them
-- **Composability** — contracts can interact across applications
-- **Regulatory compliance** — built-in audit trail and observer pattern
-- **Finality** — deterministic execution with no MEV risk
+An offer without a designated counterparty is visible only to its initiator, the operator and the auditors. A taker needs read access from the operator to accept it. The tests do this with `submitMulti [bob] [operator]`.
 
-## Contract Stack
+## What your application has to add
 
-The primitives form a layered stack:
-
-```
-┌─────────────────────────┐
-│      OTC Offer          │  Trade lifecycle
-├─────────────────────────┤
-│   Escrow  │ Collateral  │  Asset protection
-├─────────────────────────┤
-│      Settlement         │  Trade finalization
-├─────────────────────────┤
-│      OTC Types          │  Shared data types
-└─────────────────────────┘
-```
-
-## Design Principles
-
-### 1. Invariant-First
-
-Every contract enforces mathematical invariants. For example, the Collateral contract maintains:
-
-```
-(currentAmount + lockedAmount) == initialAmount
-```
-
-This is checked on every state transition — making it impossible to create or destroy collateral through bugs.
-
-### 2. Multi-Party Authorization
-
-Canton's authorization model ensures:
-
-- **Signatories** must approve contract creation
-- **Controllers** must authorize choice execution
-- **Observers** can see but not modify
-
-### 3. Documented Bug Fixes
-
-All production bug fixes are documented inline (P0-10 through P0-20), showing the exact issue and resolution. This transparency helps auditors and contributors understand the contract evolution.
-
-### 4. Comprehensive Validation
-
-Each choice includes multiple `assertMsg` checks with descriptive error messages. No silent failures — every validation explains what went wrong.
-
-## Tech Stack
-
-| Component | Technology | Version |
-|-----------|-----------|---------|
-| Smart Contracts | DAML | 2.9.3 |
-| Network | Canton Network | — |
-| Testing | Daml.Script | Built-in |
-| Dependencies | daml-prim, daml-stdlib, daml-script | — |
-
-## CIP Compliance
-
-All primitives are designed to comply with Canton Improvement Proposals:
-
-| CIP | Standard | Integration |
-|-----|----------|------------|
-| CIP-0056 | Token Standard | All primitives accept CIP-0056 tokens |
-| CIP-0047 | Activity Markers | Trade events for Featured App tracking |
-| CIP-0082 | Governance | Open-source, Foundation can fork/maintain |
-| CIP-0103 | Wallet Standard | SDK integrates with compliant wallets |
+- Asset transfers. The `Asset` type is a record with a symbol, an amount and a chain name.
+- Time. Deadlines are compared with the `currentTime` argument that the caller passes in. To enforce them, check that argument against ledger time or replace it with `getTime`.
+- Compliance. `minComplianceLevel` and `allowedJurisdictions` are stored but not checked. `Accept` relies on the `complianceOk` argument.
+- Payment checks. Proofs are stored as text, and nobody looks them up on the other chain.
