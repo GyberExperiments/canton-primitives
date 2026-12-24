@@ -2,7 +2,7 @@
 
 Open-source DAML smart contract library for institutional DeFi on [Canton Network](https://www.canton.network/).
 
-Production-ready building blocks for OTC trading, escrow, collateral management, and multi-confirmation settlement — with sub-transaction privacy, mathematical invariant proofs, and full lifecycle testing.
+Building blocks for OTC trading, escrow, collateral management, and multi-confirmation settlement — with sub-transaction privacy, mathematical invariant proofs, and full lifecycle testing.
 
 ```
 1,672 LOC  ·  5 contracts  ·  28 choices  ·  50+ invariant assertions  ·  6 test scenarios
@@ -16,7 +16,9 @@ Canton Network provides sub-transaction privacy and multi-party authorization �
 
 **The problem:** Every Canton dApp rebuilds OTC, escrow, and settlement from scratch.
 
-**The solution:** Audited, tested, composable primitives that any Canton application can import and use.
+**The solution:** Tested, composable primitives that any Canton application can import and use.
+
+> **Status:** the contracts have test scenarios and inline invariants. They have **not** had an independent security audit and have not been used with real assets. Review them before you rely on them.
 
 Key design principles:
 
