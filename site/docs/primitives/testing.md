@@ -1,6 +1,8 @@
 # Tests
 
-The tests are DAML scripts. Run them with `daml test` in the `daml` folder.
+Run `daml test` in the `daml` folder with SDK 2.9.3. The summary includes 17 tests plus
+`desk`, a setup script in `ClosingTest.daml`. The SDK reports 19 of 35 internal template choices
+exercised. A choice may have several paths, even when the suite exercises it.
 
 ## Offers and collateral
 

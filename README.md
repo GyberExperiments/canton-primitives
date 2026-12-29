@@ -1,64 +1,72 @@
 # Canton DeFi Primitives
 
-DAML contracts for over-the-counter (OTC) trading, three-party escrow, collateral and settlement on [Canton](https://www.canton.network/). Take them as a starting point for your own application.
+DAML contracts for over-the-counter offers, escrow, collateral and settlement.
+They record agreements and payment confirmations. Your application handles the asset transfers.
 
-The contracts record the state of a deal: who agreed to what, how much collateral is locked, how many payment confirmations have arrived. They do not hold or move tokens. An application that uses them has to connect each step to a real asset transfer.
+**Target** · [DAML SDK 2.9.3](https://github.com/digital-asset/daml/releases/tag/v2.9.3) · [Canton 3 migration](https://github.com/GyberExperiments/canton-primitives/issues/3) · [Known limits](#known-limits)
 
-> **Status:** 17 test scripts pass. There has been **no independent security audit**, and the contracts have not been used with real assets. They are written for DAML SDK 2.9.3. [Canton Network](https://docs.canton.network/) now runs on version 3, which is not backward compatible, so they have to be ported before they can run there.
+These contracts need a port for Canton 3. They have never handled real assets or undergone an independent security audit.
+
+## Follow one trade
+
+Alice offers 10 units. Bob accepts 3. Where do the other 7 go?
+
+1. [Read the test](daml/OTC/Test.daml#L69-L118). It creates the offer and checks that Bob receives a fill of 3.
+2. [Follow the remainder](daml/OTC/OtcOffer.daml#L164-L188). The contract creates a new offer for 7 and lowers its maximum fill to 7.
+3. [Trace the next step](site/docs/getting-started.md). The application decides when to create an escrow or a settlement.
+
+## Run the example
+
+From the repository root with SDK 2.9.3 installed, run
+
+```sh
+cd daml
+daml build
+daml test
+```
+
+Look for this line in the test summary.
+
+```text
+OTC/Test.daml:testPartialFill: ok, 1 active contracts, 2 transactions.
+```
+
+The suite includes 17 named tests and a setup script called `desk`.
+[See which choices the tests cover](site/docs/primitives/testing.md).
 
 ## Contracts
 
-| Contract | What it records | Choices |
-|---|---|---|
-| [`OtcOffer`](site/docs/primitives/otc-offer.md) | An offer to buy or sell, open to anyone or addressed to one counterparty. It can be filled in parts. | 6 |
-| [`Escrow`](site/docs/primitives/escrow.md) | A deposit between a buyer and a seller, with an arbiter for disputes. | 10 |
-| [`Collateral`](site/docs/primitives/collateral.md) | An owner's collateral: how much is free, how much is locked and until when. | 6 |
-| [`Settlement`](site/docs/primitives/settlement.md) | A payment on another blockchain and the confirmations it has so far. | 8 |
+| Contract | What it records |
+|---|---|
+| [OtcOffer](site/docs/primitives/otc-offer.md) | The amount available, the price and who may accept. |
+| [Escrow](site/docs/primitives/escrow.md) | The buyer, seller, deposit status and arbiter for disputes. |
+| [Collateral](site/docs/primitives/collateral.md) | The free balance, locked amount and release time. |
+| [Settlement](site/docs/primitives/settlement.md) | A reported payment and the number of confirmations. |
 
 The shared data types are in [`OtcTypes`](site/docs/primitives/otc-types.md).
 
 ## What the contracts check
 
-- Each contract states the conditions its data must meet, and DAML refuses to create a contract that breaks them. For collateral, `currentAmount + lockedAmount` must equal `initialAmount`.
-- Each choice checks who is exercising it. The maker of an offer, for example, cannot accept it.
-- Six past bugs (P0-10 to P0-14 and P0-20) are explained in comments next to their fixes.
+- DAML checks the contract's conditions at creation. For collateral, `currentAmount + lockedAmount` must equal `initialAmount`.
+- The maker cannot accept their own offer. See the [self-trade test](daml/OTC/Test.daml#L218-L266).
 
 ## Known limits
 
-- Time comes from the caller. Deadlines are compared with the `currentTime` argument, and the contracts do not read ledger time. Someone who passes an old time can accept an expired offer.
+- The contracts use a caller-supplied `currentTime` for deadlines. See the [ledger time issue](https://github.com/GyberExperiments/canton-primitives/issues/2) before relying on expiry checks.
 - The compliance result, the payment proofs and the confirmation count also come from the caller. The contracts store or check these values but cannot tell whether they are true.
 - `Accept` returns a trade ID and a settlement ID and creates no escrow or settlement. Your application does that with the result.
 - The operator is the only signatory of `Escrow` and `Settlement`. Buyer, seller and arbiter can see these contracts and exercise their own choices.
 
 The page of each contract lists the limits specific to it.
 
-## Build and test
+## Documentation
 
-You need the [DAML SDK 2.9.3](https://github.com/digital-asset/daml/releases/tag/v2.9.3).
+[Read the published site](https://gyberexperiments.github.io/canton-primitives/) or preview the docs for this branch.
+From the repository root, using a Python virtual environment, run
 
-```bash
-cd daml
-daml build
-daml test
-```
-
-`Test.daml` covers offers and the collateral lock. `ClosingTest.daml` covers every choice that closes an escrow, a settlement or a collateral record. [More about the tests](site/docs/primitives/testing.md).
-
-## Repository
-
-```
-canton-primitives/
-├── daml/
-│   ├── daml.yaml
-│   └── OTC/            # contracts and tests
-└── site/               # MkDocs documentation
-```
-
-The documentation is published at [gyberexperiments.github.io/canton-primitives](https://gyberexperiments.github.io/canton-primitives/). To read it locally:
-
-```bash
+```sh
 cd site
-pip install mkdocs-material
+python -m pip install mkdocs-material
 mkdocs serve
 ```
 
@@ -66,13 +74,14 @@ mkdocs serve
 
 The contracts do not implement the CIP-0056 token interfaces, so CIP-0056 tokens cannot be locked or transferred by them yet. [Where the other proposals stand](site/docs/cip-compliance.md).
 
-## Ideas for later
+## Contribute
 
-No code exists for these yet: an on-chain order book, constant-product liquidity pools, a price oracle that takes the median of several feeds, two-phase atomic swaps, netting across many parties and per-jurisdiction compliance checks.
+A useful first test would check the new offer after a partial fill. The existing assertion checks the accepted
+quantity. A second assertion could check the remaining quantity and maximum fill.
+[Discuss a test case](https://github.com/GyberExperiments/canton-primitives/issues) or
+[report a vulnerability privately](https://github.com/GyberExperiments/.github/blob/main/SECURITY.md).
 
-## Contributors
-
-[GyberExperiment](https://github.com/GyberExperiments) and [zalomax](https://github.com/zalomax). To report a bug or suggest a change, [open an issue](https://github.com/GyberExperiments/canton-primitives/issues).
+Contributors include [Gybernaty](https://github.com/GyberExperiments) and [zalomax](https://github.com/zalomax).
 
 ## License
 
