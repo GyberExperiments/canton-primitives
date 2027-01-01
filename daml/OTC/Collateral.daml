@@ -18,8 +18,10 @@ template ForfeitedCollateral
     reason : Text                    -- ^ Forfeiture reason
     operator : Party                 -- ^ Platform operator
   where
-    signatory beneficiary, operator
-    observer ([] : [Party])
+    -- The operator issues this record. The beneficiary does not take part in
+    -- Forfeit, so requiring their signature would make every forfeiture fail.
+    signatory operator
+    observer beneficiary
 
     ensure
       amount > 0.0 &&
@@ -176,7 +178,8 @@ template Collateral
           updatedAt = currentTime
 
     -- | Forfeit collateral - forfeit collateral due to violation
-    choice Forfeit : ()
+    -- Returns the record of what the owner keeps, or None if nothing is left.
+    choice Forfeit : Optional (ContractId Collateral)
       with
         forfeiter : Party
         forfeitAmount : Decimal
@@ -214,8 +217,23 @@ template Collateral
           reason = reason
           operator = operator
 
-        -- Archive current collateral (forfeited)
-        archive self
+        -- Exercising the choice archives this record, so whatever was not
+        -- forfeited goes into a new one
+        let newLockedAmount = lockedAmount - forfeitAmount
+        let newInitialAmount = initialAmount - forfeitAmount
+        let stillLocked = newLockedAmount > 0.0
+        if newInitialAmount == 0.0
+          then return None
+          else do
+            remainder <- create this with
+              status = if stillLocked then CollateralLocked else CollateralAvailable
+              initialAmount = newInitialAmount
+              lockedAmount = newLockedAmount
+              lockedUntil = if stillLocked then lockedUntil else None
+              offerId = if stillLocked then offerId else None
+              asset = asset with amount = newInitialAmount
+              updatedAt = currentTime
+            return (Some remainder)
 
     -- | Withdraw - owner withdraws available collateral
     choice Withdraw : ContractId Collateral

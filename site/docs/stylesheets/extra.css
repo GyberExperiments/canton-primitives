@@ -1,4 +1,4 @@
-/* Canton DeFi Primitives — Custom Theme */
+/* Canton DeFi Primitives */
 
 :root {
   --md-primary-fg-color: #7c4dff;
@@ -14,13 +14,9 @@
   --md-typeset-a-color: #00e5ff;
 }
 
-/* Hero banner gradient */
 .md-typeset h1 {
-  background: linear-gradient(135deg, #7c4dff, #00e5ff);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  font-weight: 800;
+  color: var(--md-default-fg-color);
+  font-weight: 700;
 }
 
 /* Code blocks */

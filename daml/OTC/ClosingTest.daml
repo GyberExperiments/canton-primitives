@@ -1,0 +1,295 @@
+-- | Tests for the choices that close an escrow, a settlement or a collateral record
+module ClosingTest where
+
+import Daml.Script
+import DA.Assert ((===))
+import DA.Date
+import DA.Time
+import OtcTypes
+import Escrow
+import Settlement
+import Collateral
+
+usdc : Decimal -> Asset
+usdc n = Asset with
+  symbol = "USDC"
+  amount = n
+  chain = "Canton"
+  contractAddress = None
+
+day : Int -> Time
+day d = datetime 2025 Jan d 12 0 0
+
+data Desk = Desk with
+  operator : Party
+  buyer : Party
+  seller : Party
+  arbiter : Party
+
+desk : Script Desk
+desk = do
+  operator <- allocateParty "Operator"
+  buyer <- allocateParty "Buyer"
+  seller <- allocateParty "Seller"
+  arbiter <- allocateParty "Arbiter"
+  return Desk with ..
+
+-- | A new escrow of 1000 USDC with a deadline on 25 January
+newEscrow : Desk -> Script (ContractId Escrow)
+newEscrow d = submit d.operator do
+  createCmd Escrow with
+    escrowId = "escrow-001"
+    offerId = "offer-001"
+    tradeId = None
+    operator = d.operator
+    buyer = d.buyer
+    seller = d.seller
+    arbiter = d.arbiter
+    asset = usdc 1000.0
+    amount = 1000.0
+    depositedAmount = 0.0
+    releaseConditions = "Goods delivered"
+    refundConditions = "Goods not delivered"
+    status = Escrow.Created
+    createdAt = day 15
+    updatedAt = day 15
+    deadline = day 25
+    extensionCount = 0
+    maxExtensions = 3
+    disputeReason = None
+    arbitrationDecision = None
+    arbiterFavorsBuyer = None
+    auditors = []
+
+depositedEscrow : Desk -> Script (ContractId Escrow)
+depositedEscrow d = do
+  cid <- newEscrow d
+  submit d.buyer do
+    exerciseCmd cid Deposit with
+      depositor = d.buyer
+      depositAmount = 1000.0
+      depositProof = "deposit-tx"
+      currentTime = day 16
+
+-- | Every open escrow the operator can see
+openEscrows : Desk -> Script Int
+openEscrows d = length <$> query @Escrow d.operator
+
+testEscrowRelease : Script ()
+testEscrowRelease = script do
+  d <- desk
+  cid <- depositedEscrow d
+  submit d.buyer do
+    exerciseCmd cid Escrow.Release with
+      releaser = d.buyer
+      releaseProof = "delivery-note"
+      currentTime = day 17
+  n <- openEscrows d
+  n === 0
+
+testEscrowRefund : Script ()
+testEscrowRefund = script do
+  d <- desk
+  cid <- depositedEscrow d
+  submit d.seller do
+    exerciseCmd cid Refund with
+      refunder = d.seller
+      refundReason = "Out of stock"
+      currentTime = day 17
+  n <- openEscrows d
+  n === 0
+
+testEscrowArbitration : Script ()
+testEscrowArbitration = script do
+  d <- desk
+  cid <- depositedEscrow d
+  disputed <- submit d.buyer do
+    exerciseCmd cid Escrow.Dispute with
+      disputer = d.buyer
+      reason = "Wrong goods"
+      currentTime = day 17
+  ruled <- submit d.arbiter do
+    exerciseCmd disputed Arbitrate with
+      arbitrator = d.arbiter
+      decision = "Refund the buyer"
+      favorBuyer = True
+      currentTime = day 18
+  submit d.operator do
+    exerciseCmd ruled ExecuteArbitration with
+      executor = d.operator
+      currentTime = day 19
+  n <- openEscrows d
+  n === 0
+
+testEscrowCancel : Script ()
+testEscrowCancel = script do
+  d <- desk
+  cid <- newEscrow d
+  submit d.buyer do
+    exerciseCmd cid CancelEscrow with
+      canceller = d.buyer
+      reason = "Changed my mind"
+      currentTime = day 16
+  n <- openEscrows d
+  n === 0
+
+testEscrowAutoExpire : Script ()
+testEscrowAutoExpire = script do
+  d <- desk
+  cid <- newEscrow d
+  submit d.operator do
+    exerciseCmd cid AutoExpire with
+      expirer = d.operator
+      currentTime = day 26
+  n <- openEscrows d
+  n === 0
+
+-- | A settlement that needs two confirmations
+newSettlement : Desk -> Script (ContractId Settlement)
+newSettlement d = submit d.operator do
+  createCmd Settlement with
+    settlementId = "settlement-001"
+    offerId = "offer-001"
+    tradeId = "trade-001"
+    operator = d.operator
+    buyer = d.buyer
+    seller = d.seller
+    asset = usdc 1000.0
+    quantity = 1000.0
+    price = Price with
+      rate = 1.0
+      currency = "USD"
+    totalAmount = 1000.0
+    paymentProof = "pending"
+    confirmations = 0
+    requiredConfirmations = 2
+    status = PendingPayment
+    createdAt = day 15
+    updatedAt = day 15
+    completedAt = None
+    deadline = day 25
+    extensionCount = 0
+    auditors = []
+
+openSettlements : Desk -> Script Int
+openSettlements d = length <$> query @Settlement d.operator
+
+testSettlementComplete : Script ()
+testSettlementComplete = script do
+  d <- desk
+  cid <- newSettlement d
+  paid <- submit d.buyer do
+    exerciseCmd cid ConfirmPayment with
+      confirmer = d.buyer
+      paymentTxHash = "0123456789abcdef0123456789abcdef"
+      currentTime = day 16
+  first <- submit d.operator do
+    exerciseCmd paid AddConfirmation with
+      confirmer = d.operator
+      currentTime = day 17
+  second <- submit d.operator do
+    exerciseCmd first AddConfirmation with
+      confirmer = d.operator
+      currentTime = day 18
+  submit d.operator do
+    exerciseCmd second CompleteSettlement with
+      completer = d.operator
+      currentTime = day 18
+  n <- openSettlements d
+  n === 0
+
+testSettlementFail : Script ()
+testSettlementFail = script do
+  d <- desk
+  cid <- newSettlement d
+  submit d.operator do
+    exerciseCmd cid FailSettlement with
+      failer = d.operator
+      reason = "Payment never arrived"
+      currentTime = day 16
+  n <- openSettlements d
+  n === 0
+
+testSettlementTimeout : Script ()
+testSettlementTimeout = script do
+  d <- desk
+  cid <- newSettlement d
+  submit d.operator do
+    exerciseCmd cid TimeoutSettlement with
+      timeoutOperator = d.operator
+      currentTime = day 26
+  n <- openSettlements d
+  n === 0
+
+-- | 5000 USDC of collateral with part of it locked
+lockedCollateral : Desk -> Decimal -> Script (ContractId Collateral)
+lockedCollateral d locked = do
+  cid <- submitMulti [d.operator, d.seller] [] do
+    createCmd Collateral with
+      collateralId = "collateral-001"
+      offerId = None
+      operator = d.operator
+      owner = d.seller
+      beneficiary = None
+      asset = usdc 5000.0
+      initialAmount = 5000.0
+      currentAmount = 5000.0
+      lockedAmount = 0.0
+      lockedUntil = None
+      status = CollateralAvailable
+      createdAt = day 15
+      updatedAt = day 15
+      auditors = []
+  submit d.operator do
+    exerciseCmd cid Lock with
+      locker = d.operator
+      amount = locked
+      lockOfferId = "offer-001"
+      lockDuration = days 2
+      currentTime = day 16
+
+forfeit : Desk -> ContractId Collateral -> Decimal -> Script (Optional (ContractId Collateral))
+forfeit d cid n = submit d.operator do
+  exerciseCmd cid Forfeit with
+    forfeiter = d.operator
+    forfeitAmount = n
+    reason = "Seller did not deliver"
+    toBeneficiary = d.buyer
+    currentTime = day 17
+
+forfeitedTo : Party -> Script [Decimal]
+forfeitedTo p = map (\(_, f) -> f.amount) <$> query @ForfeitedCollateral p
+
+-- | The owner keeps the 3000 USDC that were never locked
+testForfeitAllLocked : Script ()
+testForfeitAllLocked = script do
+  d <- desk
+  cid <- lockedCollateral d 2000.0
+  _ <- forfeit d cid 2000.0
+  taken <- forfeitedTo d.buyer
+  taken === [2000.0]
+  kept <- query @Collateral d.seller
+  map (\(_, c) -> (c.initialAmount, c.currentAmount, c.lockedAmount, c.status)) kept
+    === [(3000.0, 3000.0, 0.0, CollateralAvailable)]
+
+-- | Forfeiting part of a lock leaves the rest locked
+testForfeitPartOfLock : Script ()
+testForfeitPartOfLock = script do
+  d <- desk
+  cid <- lockedCollateral d 2000.0
+  _ <- forfeit d cid 500.0
+  taken <- forfeitedTo d.buyer
+  taken === [500.0]
+  kept <- query @Collateral d.seller
+  map (\(_, c) -> (c.initialAmount, c.currentAmount, c.lockedAmount, c.status)) kept
+    === [(4500.0, 3000.0, 1500.0, CollateralLocked)]
+
+-- | Nothing is left when everything was locked and forfeited
+testForfeitEverything : Script ()
+testForfeitEverything = script do
+  d <- desk
+  cid <- lockedCollateral d 5000.0
+  rest <- forfeit d cid 5000.0
+  rest === None
+  kept <- query @Collateral d.seller
+  length kept === 0

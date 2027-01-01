@@ -1,6 +1,6 @@
 site_name: Canton DeFi Primitives
 site_url: https://gyberexperiments.github.io/canton-primitives/
-site_description: Open-source DeFi primitives built natively on Canton Network
+site_description: DAML contracts for OTC offers, escrow, collateral and settlement on Canton
 site_author: Gybernaty
 site_dir: _build
 
@@ -84,19 +84,16 @@ plugins:
 
 nav:
   - Home: index.md
-  - Getting Started:
-    - Overview: getting-started.md
-    - Quick Start: quick-start.md
-  - DeFi Primitives:
+  - Getting started:
+    - How a trade works: getting-started.md
+    - Build and test: quick-start.md
+    - Canton in brief: architecture/canton-network.md
+  - Contracts:
     - primitives/otc-types.md
     - primitives/otc-offer.md
     - primitives/escrow.md
     - primitives/collateral.md
     - primitives/settlement.md
     - primitives/testing.md
-  - Architecture:
-    - architecture/canton-network.md
-    - architecture/omnichain.md
-    - architecture/ledger-api.md
-  - CIP Compliance: cip-compliance.md
+  - CIP status: cip-compliance.md
   - Contributing: contributing.md

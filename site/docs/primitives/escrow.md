@@ -1,12 +1,22 @@
 # Escrow
 
-**Module:** `Escrow` | **LOC:** 358 | **Choices:** 10
+`daml/OTC/Escrow.daml`
 
-Three-party escrow with arbiter for dispute resolution. The most feature-rich primitive with 10 distinct choices covering the full escrow lifecycle.
+A deposit between a buyer and a seller. A neutral arbiter decides disputes.
 
----
+```mermaid
+stateDiagram-v2
+    [*] --> Created
+    Created --> Deposited: Deposit
+    Created --> [*]: CancelEscrow or AutoExpire
+    Deposited --> Deposited: PartialRelease
+    Deposited --> [*]: Release, Refund or AutoExpire
+    Deposited --> Disputed: Dispute
+    Disputed --> Arbitrated: Arbitrate
+    Arbitrated --> [*]: ExecuteArbitration
+```
 
-## Template Fields
+## Fields
 
 ```haskell
 template Escrow with
@@ -34,135 +44,41 @@ template Escrow with
     auditors : [Party]
 ```
 
-## Status Lifecycle
+The operator signs the escrow. The buyer, the seller, the arbiter and the auditors can see it. The contract key is `(operator, escrowId)`.
 
-```haskell
-data EscrowStatus
-  = Created     -- Awaiting deposit
-  | Deposited   -- Funds deposited
-  | Released    -- Funds released to seller
-  | Refunded    -- Funds refunded to buyer
-  | Disputed    -- Under dispute
-  | Arbitrated  -- Arbitration in progress
-```
+## Conditions
 
-```mermaid
-stateDiagram-v2
-    [*] --> Created
-    Created --> Deposited: Deposit
-    Created --> [*]: CancelEscrow
-    Created --> [*]: AutoExpire
-    Deposited --> [*]: Release
-    Deposited --> Deposited: PartialRelease
-    Deposited --> [*]: Refund
-    Deposited --> Disputed: Dispute
-    Deposited --> [*]: AutoExpire
-    Disputed --> Arbitrated: Arbitrate
-    Arbitrated --> [*]: ExecuteArbitration
-```
+| What | Rule |
+|---|---|
+| Amount | Above 0 |
+| Deposited amount | 0 while `Created`, the full amount while `Deposited`, never more than the amount |
+| Names and conditions | `escrowId`, `offerId`, `releaseConditions` and `refundConditions` are not empty |
+| Deadline | Later than the creation time |
+| Extensions | No more than `maxExtensions` |
 
-## Authorization
+## Choices
 
-- **Signatory:** `operator`
-- **Observers:** `buyer`, `seller`, `arbiter`, `auditors`
-- **Contract Key:** `(operator, escrowId)`
+| Choice | Who | When | Result |
+|---|---|---|---|
+| Deposit | buyer | `Created`, before the deadline, full amount, with a proof | `Deposited` |
+| Release | buyer or operator | `Deposited`, with a proof | Closed in favour of the seller |
+| PartialRelease | buyer or operator | `Deposited`, part of the amount, with a proof | A new escrow for the remainder |
+| Refund | seller or operator | `Deposited`, with a reason | Closed in favour of the buyer |
+| Dispute | buyer or seller | `Deposited`, with a reason | `Disputed` |
+| Arbitrate | arbiter | `Disputed`, with a decision | `Arbitrated` |
+| ExecuteArbitration | operator | `Arbitrated` | Closed as the arbiter ruled |
+| CancelEscrow | buyer, seller or operator | `Created`, with a reason | Closed |
+| ExtendDeadline | operator | Extensions left | A later deadline |
+| AutoExpire | operator | `Created` or `Deposited`, after the deadline | Closed |
 
-## Invariants
+## Limits
 
-| Check | Rule |
-|-------|------|
-| Amount | `> 0.0` |
-| Deposited | `>= 0.0` and `<= amount` |
-| IDs | Non-empty (`escrowId`, `offerId`, conditions) |
-| Deadline | After creation time |
-| Extensions | `count >= 0`, `max > 0`, `count <= max` |
-| Status: Deposited | `depositedAmount == amount` |
-| Status: Created | `depositedAmount == 0.0` |
+- Closing an escrow does not record who received the money, and no money moves. Your application makes the transfer and keeps the record.
+- `AutoExpire` can also close a deposited escrow. Decide in your application who gets the deposit back.
+- `PartialRelease` cannot release the full amount. Use `Release` for that.
 
-## Choices (10)
+## Past bugs
 
-### Deposit
-
-Buyer deposits funds into escrow.
-
-- **Controller:** `depositor` (must be `buyer`)
-- **Validations:** Status is `Created`, amount matches, deadline not passed, proof required
-- **Result:** Status → `Deposited`
-
-### Release
-
-Release all funds to seller.
-
-- **Controller:** `releaser` (buyer or operator)
-- **Validations:** Status is `Deposited`, proof required
-- **Result:** Contract archived (funds released)
-
-### PartialRelease
-
-Release partial funds to seller, remainder stays in escrow.
-
-- **Controller:** `releaser` (buyer or operator)
-- **Validations:** Status is `Deposited`, `0 < amount <= depositedAmount`
-- **Result:** New escrow with reduced `depositedAmount` and `amount`
-
-### Refund
-
-Refund deposited funds to buyer.
-
-- **Controller:** `refunder` (seller or operator)
-- **Validations:** Status is `Deposited`, reason required
-- **Result:** Contract archived (funds refunded)
-
-### Dispute
-
-Raise a dispute on the escrow.
-
-- **Controller:** `disputer` (buyer or seller)
-- **Validations:** Status is `Deposited`, reason required
-- **Result:** Status → `Disputed`
-
-### Arbitrate
-
-Arbiter makes a decision on the dispute.
-
-- **Controller:** `arbitrator` (must be designated `arbiter`)
-- **Validations:** Status is `Disputed` (fix P0-11), decision required
-- **Result:** Status → `Arbitrated`, decision recorded
-
-!!! warning "Bug Fix P0-11"
-    Original code had inverted logic (`status /= Disputed` instead of `status == Disputed`). Fixed to correctly require disputed status.
-
-### ExecuteArbitration
-
-Execute the arbiter's ruling.
-
-- **Controller:** `executor` (must be `operator`)
-- **Validations:** Status is `Arbitrated` (fix P0-12), decision exists
-- **Result:** If `favorBuyer == True` → refund; if `False` → release to seller
-
-!!! warning "Bug Fix P0-12"
-    Two fixes: (1) Inverted status check corrected. (2) Added actual `favorBuyer` routing logic — previously missing.
-
-### CancelEscrow
-
-Cancel escrow before deposit.
-
-- **Controller:** `canceller` (buyer, seller, or operator)
-- **Validations:** Status is `Created`, reason required
-- **Result:** Contract archived
-
-### ExtendDeadline
-
-Extend the escrow deadline.
-
-- **Controller:** `extender` (must be `operator`)
-- **Validations:** Extensions not maxed out, new deadline after current
-- **Result:** Deadline updated, `extensionCount` incremented
-
-### AutoExpire
-
-Automatically expire timed-out escrow.
-
-- **Controller:** `expirer` (must be `operator`)
-- **Validations:** Deadline passed, status is `Created` or `Deposited`
-- **Result:** Contract archived
+- P0-11: `Arbitrate` accepted every status except `Disputed`. The check was inverted.
+- P0-12: `ExecuteArbitration` had the same inverted check and ignored the arbiter's ruling.
+- The choices that close an escrow archived it twice and always failed. `ClosingTest.daml` now covers each of them.

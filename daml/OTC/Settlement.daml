@@ -175,8 +175,8 @@ template Settlement
         assertMsg "Settlement not in completed status"
           (status == Completed)
 
-        -- Archive settlement
-        archive self
+        -- Exercising the choice archives the settlement
+        return ()
 
     -- | Dispute settlement - raise dispute
     choice DisputeSettlement : ContractId Settlement
@@ -251,8 +251,8 @@ template Settlement
         -- Validation: Reason required
         assertMsg "Failure reason required" (reason /= "")
 
-        -- Archive settlement (failed)
-        archive self
+        -- Exercising the choice archives the settlement (failed)
+        return ()
 
     -- | Extend deadline - extend settlement deadline
     choice ExtendDeadline : ContractId Settlement
@@ -303,5 +303,5 @@ template Settlement
         assertMsg "Can only timeout pending settlements"
           (status == PendingPayment || status == PaymentReceived)
 
-        -- Archive settlement (timed out / failed)
-        archive self
+        -- Exercising the choice archives the settlement (timed out)
+        return ()
