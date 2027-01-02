@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: If you use these contracts, please cite this repository.
+title: "Canton DeFi Primitives: DAML contracts for OTC offers, escrow, collateral and settlement"
+type: software
+authors:
+  - name: Gybernaty
+    website: https://github.com/GyberExperiments
+repository-code: https://github.com/GyberExperiments/canton-primitives
+url: https://gyberexperiments.github.io/canton-primitives/
+license: GPL-3.0-only
+version: 1.0.0
+date-released: 2027-01-02
+keywords: [DAML, Canton Network, escrow, settlement, smart contracts]
